@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AZ State Wastewater Sequencing Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+
+  <!--
+    Browser-only dependencies. These work on GitHub Pages and when index.html is
+    opened directly, as long as the browser has internet access.
+    For fully offline use, download these files and reference them locally.
+  -->
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <p class="eyebrow">Wastewater genomic surveillance</p>
+      <h1>AZ State WW Sequencing Dashboard</h1>
+      <p class="subtitle">
+        Drag and drop a CSV, TSV, or Excel file to generate weekly lineage proportions,
+        PCR concentration trends, and Freyja abundance summaries directly in your browser.
+      </p>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="panel upload-panel" aria-labelledby="upload-title">
+      <div>
+        <h2 id="upload-title">1. Upload wastewater sequencing data</h2>
+        <p>
+          Expected columns are based on the original Dash/Python script:
+          <code>specimen_id</code>, <code>nextclade_lineage</code>, <code>pango_lineage</code>,
+          <code>lineages</code>, <code>abundances</code>, <code>sample_collect_date</code>,
+          <code>pcr_target_avg_conc_log</code>, <code>sample_location_specify</code>,
+          <code>wwtp_name</code>, and <code>freyja_coverage</code>.
+        </p>
+      </div>
+
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Upload data file">
+        <input id="file-input" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" hidden />
+        <div class="drop-icon">⇪</div>
+        <strong>Drop your data file here</strong>
+        <span>or click to browse for CSV, TSV, XLSX, or XLS</span>
+      </div>
+
+      <div class="status-row">
+        <div id="file-status" class="status-pill">No file loaded</div>
+        <button id="load-sample-btn" class="secondary-btn" type="button">Load sample data</button>
+      </div>
+
+      <div id="message-box" class="message-box" aria-live="polite"></div>
+    </section>
+
+    <section id="controls-panel" class="panel controls-panel is-disabled" aria-labelledby="controls-title">
+      <div class="section-title-row">
+        <div>
+          <h2 id="controls-title">2. Filter and compare</h2>
+          <p>Use checkboxes to choose one or more wastewater treatment plants and optional sample locations.</p>
+        </div>
+        <button id="reset-filters-btn" class="secondary-btn" type="button">Reset filters</button>
+      </div>
+
+      <div class="controls-grid">
+        <div class="control-group">
+          <span>WWTP selection</span>
+          <div class="dropdown" id="site-dropdown">
+            <button
+              type="button"
+              id="site-dropdown-toggle"
+              class="dropdown-toggle"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="site-checkbox-list"
+              disabled
+            >
+              <span id="site-dropdown-label" class="dropdown-toggle-label">Select WWTPs</span>
+              <span class="dropdown-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="site-checkbox-list" class="checkbox-list dropdown-panel is-disabled" role="group" aria-label="WWTP selection"></div>
+          </div>
+          <small>Check one or more WWTPs to include in the dashboard.</small>
+        </div>
+
+        <div class="control-group">
+          <span>Sample location selection</span>
+          <div class="dropdown" id="location-dropdown">
+            <button
+              type="button"
+              id="location-dropdown-toggle"
+              class="dropdown-toggle"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="location-checkbox-list"
+              disabled
+            >
+              <span id="location-dropdown-label" class="dropdown-toggle-label">All locations</span>
+              <span class="dropdown-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="location-checkbox-list" class="checkbox-list dropdown-panel is-disabled" role="group" aria-label="Sample location selection"></div>
+          </div>
+          <small>Leave all locations unchecked to include every location for the selected WWTPs.</small>
+        </div>
+
+        <div class="control-group date-group">
+          <span>Date range</span>
+          <div class="date-inputs">
+            <label>
+              Start
+              <input id="start-date" type="date" disabled />
+            </label>
+            <label>
+              End
+              <input id="end-date" type="date" disabled />
+            </label>
+          </div>
+        </div>
+
+        <div class="control-group toggles-group">
+          <span>Display options</span>
+          <label class="checkbox-row">
+            <input id="comparison-toggle" type="checkbox" checked disabled />
+            <span>Show selected WWTPs side by side</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="dim-toggle" type="checkbox" checked disabled />
+            <span>Dim non-selected variants when highlighting</span>
+          </label>
+          <div class="button-pair">
+            <button id="select-all-sites-btn" class="secondary-btn" type="button" disabled>Select all WWTPs</button>
+            <button id="clear-sites-btn" class="secondary-btn" type="button" disabled>Clear WWTPs</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="summary-panel" class="panel summary-panel is-disabled" aria-labelledby="summary-title">
+      <div class="section-title-row">
+        <div>
+          <h2 id="summary-title">3. Summary and variant selection</h2>
+          <p>Current data coverage after filters are applied. Check one or more variants to highlight them across the charts.</p>
+        </div>
+        <button id="clear-highlight-btn" class="secondary-btn" type="button" disabled>Clear variant selection</button>
+      </div>
+      <div id="summary-cards" class="summary-cards"></div>
+      <div class="legend-wrapper">
+        <div class="legend-heading">
+          <strong>Variant selection</strong>
+          <span>Choose one or more variants from the dropdown to highlight them across all relevant Plotly charts; unchecked variants are dimmed when highlighting is active.</span>
+        </div>
+        <div class="dropdown variant-dropdown" id="variant-dropdown">
+          <button
+            type="button"
+            id="variant-dropdown-toggle"
+            class="dropdown-toggle"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="variant-legend"
+          >
+            <span id="variant-dropdown-label" class="dropdown-toggle-label">All variants (none highlighted)</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="variant-legend" class="variant-legend checkbox-list dropdown-panel variant-checkbox-list" role="group" aria-label="Variant selection"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="charts-panel" class="panel charts-panel is-disabled" aria-labelledby="charts-title">
+      <div class="section-title-row">
+        <div>
+          <h2 id="charts-title">4. Charts</h2>
+          <p>Use "All charts" to compare Nextclade, Pango, PCR, and Freyja side by side for every selected WWTP, or pick a single-metric tab for a larger view of one chart type at a time.</p>
+        </div>
+      </div>
+
+      <div id="chart-tabs" class="chart-tabs" role="tablist" aria-label="Chart views">
+        <button class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-chart-tab="all">All charts</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-chart-tab="nextclade">Nextclade</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-chart-tab="pango">Pango</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-chart-tab="pcr">PCR log concentration</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-chart-tab="freyja">Freyja abundance</button>
+      </div>
+
+      <div id="plots-panel" class="plots-panel" aria-live="polite">
+        <div class="empty-state">
+          <h2>No data loaded yet</h2>
+          <p>Upload a file to generate the dashboard.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>
+      Browser-only Plotly dashboard. No Python backend, no server, and no local hosting required.
+    </p>
+  </footer>
+
+  <script src="script.js?v=20260702-dropdowns-allcharts-v6"></script>
+</body>
+</html>
